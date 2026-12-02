@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>성균관대학교 도서관 좌석예약 — 웹 버전</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont,
+         'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; background: #F3F6F4; }
+  button { font-family: inherit; cursor: pointer; background: none; border: none; padding: 0; }
+  #app ::-webkit-scrollbar { display: none; }
+  .card-hover { transition: box-shadow .2s, opacity .2s; }
+  .card-hover:hover { box-shadow: 0 6px 18px rgba(20,40,32,.12); }
+  .link-hover:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+/* ================================================================
+   성균관대 도서관 좌석예약 — 웹 버전 (PC+모바일 반응형, 오프라인 독립형)
+   외부 라이브러리 없이 순수 JS + inline SVG 로 동작합니다.
+   ================================================================ */
+
+/* ---------- DOM 헬퍼 ---------- */
+const UNITLESS = new Set(["zIndex","fontWeight","opacity","lineHeight","flex","flexGrow","flexShrink","strokeWidth"]);
+function setStyle(el, obj){
+  for(const k in obj){ let v = obj[k]; if(typeof v==="number" && !UNITLESS.has(k)) v = v+"px"; el.style[k] = v; }
+}
+function append(el, kids){
+  kids.forEach(c => {
+    if(c==null || c===false || c===true) return;
+    if(Array.isArray(c)) return append(el, c);
+    if(c instanceof Node) el.appendChild(c);
+    else el.appendChild(document.createTextNode(String(c)));
+  });
+}
+function h(tag, props, ...kids){
+  const el = document.createElement(tag);
+  if(props){
+    for(const k in props){
+      const v = props[k];
+      if(v==null) continue;
+      if(k==="style") setStyle(el, v);
+      else if(k==="onClick") el.addEventListener("click", v);
+      else if(k==="class") el.className = v;
+      else el.setAttribute(k, v);
+    }
+  }
+  append(el, kids);
+  return el;
+}
+
+/* ---------- inline SVG 아이콘 ---------- */
+const SVGNS = "http://www.w3.org/2000/svg";
+const ICONS = {
+  Home:[{t:"path",d:"m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"},{t:"path",d:"M9 22V12h6v10"}],
+  ChevronRight:[{t:"path",d:"m9 18 6-6-6-6"}],
+  Clock:[{t:"circle",cx:12,cy:12,r:10},{t:"path",d:"M12 6v6l4 2"}],
+  MapPin:[{t:"path",d:"M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"},{t:"circle",cx:12,cy:10,r:3}],
+  LogOut:[{t:"path",d:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"},{t:"path",d:"m16 17 5-5-5-5"},{t:"path",d:"M21 12H9"}],
+  User:[{t:"path",d:"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"},{t:"circle",cx:12,cy:7,r:4}],
+  Armchair:[{t:"path",d:"M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3"},{t:"path",d:"M3 16a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"},{t:"path",d:"M5 18v2"},{t:"path",d:"M19 18v2"}],
+  Info:[{t:"circle",cx:12,cy:12,r:10},{t:"path",d:"M12 16v-4"},{t:"path",d:"M12 8h.01"}],
+  RotateCcw:[{t:"path",d:"M3 12a9 9 0 1 0 2.6-6.4L3 8"},{t:"path",d:"M3 3v5h5"}],
+  X:[{t:"path",d:"M18 6 6 18"},{t:"path",d:"m6 6 12 12"}],
+  CalendarCheck:[{t:"rect",x:3,y:4,width:18,height:18,rx:2},{t:"path",d:"M16 2v4"},{t:"path",d:"M8 2v4"},{t:"path",d:"M3 10h18"},{t:"path",d:"m9 16 2 2 4-4"}],
+};
+function icon(name, size=16, color="currentColor", sw=2){
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("width", size); svg.setAttribute("height", size);
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", color); svg.setAttribute("stroke-width", sw);
+  svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+  svg.style.flexShrink = 0; svg.style.display = "inline-block"; svg.style.verticalAlign = "middle";
+  (ICONS[name]||[]).forEach(s => {
+    const e = document.createElementNS(SVGNS, s.t);
+    for(const k in s){ if(k!=="t") e.setAttribute(k, s[k]); }
+    svg.appendChild(e);
+  });
+  return svg;
+}
+
+/* ---------- 토큰 ---------- */
+const C = {
+  green950:"#0B352A", green800:"#14523F", green600:"#1E7A5A",
+  leaf:"#57B98B", leafSoft:"#E4F3EA", amber:"#E29B3B", amberSoft:"#FCF1DE",
+  ink:"#1A2721", sub:"#61716A", line:"#E1E8E3", bg:"#F3F6F4", card:"#FFFFFF",
+  used:"#C9D3CD", usedSoft:"#EDF1EE", red:"#D25A48",
+};
+const row = { display:"flex", alignItems:"center" };
+const between = { display:"flex", alignItems:"center", justifyContent:"space-between" };
+const col = { display:"flex", flexDirection:"column" };
+const center = { display:"flex", alignItems:"center", justifyContent:"center" };
+
+/* ---------- 데이터 ---------- */
+const BUILDINGS = [
+  { id:"central", name:"중앙학술정보관", tag:"본관",       floors:["1F","3F"] },
+  { id:"biz",     name:"경영관",         tag:"서울 캠퍼스", floors:["B1F"] },
+];
+const ZONE_LAYOUTS = {
+  "central-1F": {
+    zones:[
+      { id:"R1", label:"제1열람실-1", desc:"일반 열람석",   rect:{x:4, y:8, w:28,h:40}, total:184, used:12 },
+      { id:"R2", label:"제1열람실-2", desc:"일반 열람석",   rect:{x:34,y:8, w:28,h:40}, total:188, used:4 },
+      { id:"R3", label:"제1열람실-3", desc:"일반 열람석",   rect:{x:4, y:50,w:28,h:34}, total:80,  used:6 },
+      { id:"R4", label:"제1열람실-4", desc:"일반 열람석",   rect:{x:34,y:50,w:28,h:34}, total:72,  used:1 },
+      { id:"N2", label:"제2열람실",   desc:"노트북 이용석", rect:{x:64,y:8, w:20,h:38}, total:157, used:20 },
+      { id:"N3", label:"제3열람실",   desc:"노트북 이용석", rect:{x:64,y:48,w:20,h:36}, total:120, used:9 },
+    ],
+    fixtures:[
+      { label:"출입구",   rect:{x:86,y:8, w:10,h:16} },
+      { label:"계단·EV", rect:{x:86,y:28,w:10,h:24} },
+      { label:"화장실",   rect:{x:86,y:56,w:10,h:22} },
+    ],
+  },
+  "central-3F": {
+    zones:[
+      { id:"KINGO", label:"킹고존",           desc:"자유 좌석·그룹 학습", rect:{x:4, y:10,w:44,h:60}, total:53, used:2 },
+      { id:"RC",    label:"Research Commons", desc:"대학원·연구 공간",   rect:{x:52,y:10,w:32,h:60}, total:12, used:0 },
+    ],
+    fixtures:[
+      { label:"계단·EV", rect:{x:88,y:10,w:8,h:26} },
+      { label:"안내",     rect:{x:88,y:40,w:8,h:30} },
+    ],
+  },
+  "biz-B1F": {
+    zones:[
+      { id:"GRAD", label:"대학원라운지", desc:"대학원생 전용 열람실", rect:{x:4, y:8, w:40,h:40}, total:121, used:4 },
+      { id:"UA",   label:"학부열람실 A", desc:"학부생 일반 열람석",   rect:{x:48,y:8, w:30,h:40}, total:183, used:17 },
+      { id:"UB",   label:"학부열람실 B", desc:"학부생 일반 열람석",   rect:{x:4, y:52,w:74,h:42}, total:204, used:21 },
+    ],
+    fixtures:[
+      { label:"출입구",   rect:{x:82,y:8, w:14,h:16} },
+      { label:"계단·EV", rect:{x:82,y:28,w:14,h:24} },
+      { label:"라커",     rect:{x:82,y:56,w:14,h:20} },
+    ],
+  },
+};
+const DEFAULT_LAYOUT = {
+  zones:[
+    { id:"A", label:"제1열람실", desc:"일반 열람석",   rect:{x:4, y:10,w:46,h:60}, total:120, used:10 },
+    { id:"B", label:"제2열람실", desc:"노트북 이용석", rect:{x:54,y:10,w:28,h:40}, total:60,  used:5 },
+  ],
+  fixtures:[{ label:"계단·EV", rect:{x:86,y:10,w:10,h:30} }],
+};
+const layoutOf = (b,f) => ZONE_LAYOUTS[`${b}-${f}`] || DEFAULT_LAYOUT;
+const colsFor = (t) => (t<=12?4 : t<=24?6 : t<=60?8 : t<=130?12 : 16);
+
+function seededRng(str){
+  let hh = 2166136261;
+  for(let i=0;i<str.length;i++){ hh ^= str.charCodeAt(i); hh = Math.imul(hh, 16777619); }
+  return () => { hh += hh<<13; hh ^= hh>>>7; hh += hh<<3; hh ^= hh>>>17; hh += hh<<5; return ((hh>>>0)%1000)/1000; };
+}
+function getSeats(bId, floor, zone){
+  const rnd = seededRng(`${bId}/${floor}/${zone.id}`);
+  const total = zone.total, used = zone.used;
+  const idx = Array.from({length:total}, (_,i)=>i);
+  for(let i=total-1;i>0;i--){ const j = Math.floor(rnd()*(i+1)); [idx[i],idx[j]]=[idx[j],idx[i]]; }
+  const usedSet = new Set(idx.slice(0, used));
+  const seats = [];
+  for(let i=0;i<total;i++){ const u = usedSet.has(i); seats.push({ no:i+1, status:u?"used":"free", remain:u?Math.round(15+rnd()*165):0 }); }
+  return seats;
+}
+const zoneStat = (b,f,z) => ({ free:z.total-z.used, total:z.total });
+const floorStat = (b,f) => layoutOf(b,f).zones.reduce((a,z)=>{ const s=zoneStat(b,f,z); return {free:a.free+s.free, total:a.total+s.total}; }, {free:0,total:0});
+const buildingStat = (b) => b.floors.reduce((a,f)=>{ const s=floorStat(b.id,f); return {free:a.free+s.free, total:a.total+s.total}; }, {free:0,total:0});
+const fmt = (m) => (m>=60 ? `${Math.floor(m/60)}시간 ${m%60}분` : `${m}분`);
+
+/* ---------- 공용 소품 ---------- */
+function OccupancyBar(free, total, height){
+  height = height||6;
+  const p = total ? free/total : 0;
+  const color = p>0.4?C.green600 : p>0.15?C.amber : C.red;
+  return h("div",{style:{background:C.usedSoft, borderRadius:99, height, width:"100%", overflow:"hidden"}},
+    h("div",{style:{width:`${p*100}%`, background:color, height:"100%", borderRadius:99, transition:"width .3s"}})
+  );
+}
+function Badge(text, tone){
+  const map = { leaf:{bg:C.leafSoft,fg:C.green800}, amber:{bg:C.amberSoft,fg:"#8A5A14"}, gray:{bg:C.usedSoft,fg:C.sub} }[tone||"leaf"];
+  return h("span",{style:{background:map.bg, color:map.fg, fontSize:11, fontWeight:700, padding:"2px 8px", borderRadius:9999, whiteSpace:"nowrap"}}, text);
+}
+
+/* ---------- 상태 ---------- */
+const S = {
+  path:{ b:null, f:null, z:null },
+  picked:null, mySeat:null, toast:null, sheetOpen:false, isMobile:false,
+};
+let toastTimer = null;
+const mq = window.matchMedia("(max-width: 900px)");
+function syncMobile(){ S.isMobile = mq.matches; }
+function render(){ const app = document.getElementById("app"); app.innerHTML = ""; app.appendChild(App()); }
+function go(next){ S.path = next; S.picked = null; S.sheetOpen = false; render(); }
+function showToast(msg){ S.toast = msg; render(); clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ S.toast=null; render(); }, 2600); }
+
+function ctx(){
+  const building = BUILDINGS.find(b=>b.id===S.path.b) || null;
+  const layout = building && S.path.f ? layoutOf(S.path.b, S.path.f) : null;
+  const zone = layout && S.path.z ? layout.zones.find(z=>z.id===S.path.z) : null;
+  const seats = zone ? getSeats(S.path.b, S.path.f, zone) : [];
+  return { building, layout, zone, seats };
+}
+function isMine(no){ const m=S.mySeat; return m && m.b===S.path.b && m.f===S.path.f && m.z===S.path.z && m.no===no; }
+function reserve(){
+  if(S.picked==null) return;
+  const { building, zone } = ctx();
+  S.mySeat = { b:S.path.b, f:S.path.f, z:S.path.z, zName:zone.label, no:S.picked, remain:240 };
+  const msg = `${building.name} ${S.path.f} ${zone.label} ${S.picked}번 좌석이 예약되었습니다.`;
+  S.picked = null; S.sheetOpen = false;
+  showToast(msg);
+}
+function release(){ S.mySeat = null; showToast("좌석을 반납했습니다."); }
+
+/* ---------- 브레드크럼 ---------- */
+function Crumb(){
+  const { building, zone } = ctx();
+  const M = S.isMobile;
+  const item = (label, onClick, active) =>
+    h("button",{onClick, disabled:active?"":null, class: active?"":"link-hover",
+      style:{color:active?C.ink:C.sub, fontWeight:active?800:600, fontSize:M?13:14, padding:"0 4px"}}, label);
+  const sep = () => icon("ChevronRight",13,C.used);
+  return h("nav",{style:{...row, flexWrap:"wrap", gap:2}, "aria-label":"현재 위치"},
+    icon("Home",14,C.sub),
+    item("홈", ()=>go({b:null,f:null,z:null}), !S.path.b),
+    S.path.b && [sep(), item(building.name, ()=>go({b:S.path.b,f:null,z:null}), !S.path.f)],
+    S.path.f && [sep(), item(S.path.f, ()=>go({b:S.path.b,f:S.path.f,z:null}), !S.path.z)],
+    S.path.z && [sep(), item(`${zone.label} 좌석배치도`, ()=>{}, true)]
+  );
+}
+
+/* ---------- 형제 전환 탭 ---------- */
+function SiblingTabs(){
+  if(!S.path.b) return null;
+  const { building } = ctx();
+  const tab = (label, active, onClick, sub) =>
+    h("button",{onClick, style:{...row, gap:6, whiteSpace:"nowrap", padding:"6px 12px", borderRadius:9999,
+      fontSize:13, fontWeight:700, background:active?C.green800:C.card, color:active?"#fff":C.ink,
+      border:`1px solid ${active?C.green800:C.line}`}},
+      label, sub!=null && h("span",{style:{fontSize:11, fontWeight:700, color:active?C.leaf:C.green600}}, sub));
+  let tabs;
+  if(!S.path.f) tabs = building.floors.map(f=>{ const s=floorStat(S.path.b,f); return tab(f,false,()=>go({b:S.path.b,f,z:null}),`${s.free}`); });
+  else if(!S.path.z) tabs = building.floors.map(f=>tab(f, f===S.path.f, ()=>go({b:S.path.b,f,z:null})));
+  else tabs = layoutOf(S.path.b,S.path.f).zones.map(z=>{ const s=zoneStat(S.path.b,S.path.f,z); return tab(z.label, z.id===S.path.z, ()=>go({b:S.path.b,f:S.path.f,z:z.id}), `${s.free}/${s.total}`); });
+  return h("div",{style:{...row, gap:6, overflowX:"auto", paddingBottom:2}}, tabs);
+}
+
+/* ---------- 홈 ---------- */
+function HomeView(){
+  const M = S.isMobile;
+  return h("div",{},
+    h("h2",{style:{fontSize:M?18:21, fontWeight:800, color:C.ink, margin:"0 0 4px"}}, "지금 어디에서 공부할까요?"),
+    h("p",{style:{color:C.sub, fontSize:13, margin:"0 0 16px"}}, "건물을 선택하면 층 › 열람실 › 좌석 순서로 들어갑니다. 잔여 좌석은 실시간으로 표시돼요."),
+    h("div",{style:{display:"grid", gap:12, gridTemplateColumns:M?"1fr":"repeat(2, 1fr)"}},
+      BUILDINGS.map(b=>{
+        const s = buildingStat(b), ratio = s.free/s.total;
+        return h("button",{onClick:()=>go({b:b.id,f:null,z:null}), class:"card-hover",
+          style:{textAlign:"left", background:C.card, border:`1px solid ${C.line}`, borderRadius:16, padding:16}},
+          h("div",{style:{display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:8}},
+            h("div",{},
+              h("div",{style:{fontWeight:800, fontSize:15, color:C.ink}}, b.name),
+              h("div",{style:{...row, gap:4, fontSize:12, color:C.sub, marginTop:2}}, icon("MapPin",11,C.sub), `${b.tag} · ${b.floors.length}개 층`)
+            ),
+            Badge(`잔여 ${s.free}석`, ratio>0.4?"leaf":ratio>0.15?"amber":"gray")
+          ),
+          OccupancyBar(s.free, s.total),
+          h("div",{style:{fontSize:11, color:C.sub, marginTop:6}}, `총 ${s.total}석 중 이용 가능`)
+        );
+      })
+    )
+  );
+}
+
+/* ---------- 건물 단면도 ---------- */
+function BuildingView(){
+  const { building } = ctx();
+  const M = S.isMobile;
+  const floorsTop = [...building.floors].reverse();
+  const firstUnder = floorsTop.find(f=>f.startsWith("B"));
+  return h("div",{},
+    h("h2",{style:{fontSize:M?17:20, fontWeight:800, color:C.ink, margin:"0 0 4px"}}, `${building.name} · 건물 단면도`),
+    h("p",{style:{color:C.sub, fontSize:12.5, margin:"0 0 12px"}}, "층 이름을 누르면 층 구조도로, 단면도 속 열람실 블록을 누르면 좌석배치도로 바로 이동합니다. 블록 너비는 좌석 수에 비례해요."),
+    h("div",{style:{background:C.card, border:`1px solid ${C.line}`, borderRadius:16, padding:M?12:20}},
+      h("div",{style:{borderTop:`3px solid ${C.green950}`, margin:M?"0 48px 6px":"0 64px 6px"}}),
+      floorsTop.map(f=>{
+        const s = floorStat(S.path.b, f);
+        const L = layoutOf(S.path.b, f);
+        const under = f.startsWith("B");
+        const totalSeats = L.zones.reduce((a,z)=>a+z.total, 0);
+        let acc = 0;
+        const segs = [...L.zones].sort((a,b)=> a.rect.x-b.rect.x || a.rect.y-b.rect.y)
+          .map(z=>{ const w=z.total/totalSeats*100; const seg={z,left:acc,width:w}; acc+=w; return seg; });
+        return h("div",{},
+          f===firstUnder && h("div",{style:{...row, gap:8, margin:"6px 0"}},
+            h("div",{style:{flex:1, borderTop:`2px dashed ${C.used}`}}),
+            h("span",{style:{fontSize:10, fontWeight:800, color:C.sub, letterSpacing:".08em"}}, "지면 GL"),
+            h("div",{style:{flex:1, borderTop:`2px dashed ${C.used}`}})
+          ),
+          h("div",{style:{display:"flex", alignItems:"stretch", gap:M?8:12, marginBottom:6}},
+            h("button",{onClick:()=>go({b:S.path.b,f,z:null}), title:`${f} 층 구조도 보기`, class:"card-hover",
+              style:{...center, flexShrink:0, width:M?42:54, borderRadius:12, fontWeight:900, fontSize:M?12:14,
+                background:under?C.usedSoft:C.leafSoft, color:under?C.sub:C.green800, border:`1px solid ${under?C.line:C.leaf}`}}, f),
+            h("div",{style:{position:"relative", flex:1, borderRadius:12, height:M?54:66,
+              background:under?"#EDEFEC":"#F8FBF9", border:`1px solid ${C.line}`}},
+              segs.map(({z,left,width})=>{
+                const zs = zoneStat(S.path.b, f, z), p = zs.free/zs.total;
+                return h("button",{onClick:()=>go({b:S.path.b,f,z:z.id}), title:`${f} ${z.label} (${z.desc}) · 잔여 ${zs.free}/${zs.total}석`, class:"card-hover",
+                  style:{...col, alignItems:"center", justifyContent:"center", lineHeight:1.15,
+                    position:"absolute", top:5, bottom:5, left:`calc(${left}% + 3px)`, width:`calc(${width}% - 6px)`,
+                    background:p>0.4?C.leafSoft:p>0.15?C.amberSoft:C.usedSoft,
+                    border:`1.5px solid ${p>0.4?C.leaf:p>0.15?C.amber:C.used}`, borderRadius:8}},
+                  h("span",{style:{fontWeight:800, fontSize:M?9.5:11.5, color:C.ink, textAlign:"center", lineHeight:1.1, padding:"0 2px"}}, z.label),
+                  h("span",{style:{fontSize:M?9:10.5, fontWeight:800, color:C.green800}}, `${zs.free}석`)
+                );
+              })
+            ),
+            h("div",{style:{...col, alignItems:"flex-end", justifyContent:"center", flexShrink:0, width:M?54:84}},
+              h("span",{style:{fontSize:M?11.5:13, fontWeight:900, color:C.green800}}, `${s.free}석`),
+              h("span",{style:{fontSize:M?9:10.5, color:C.sub}}, `/ 총 ${s.total}석`)
+            )
+          )
+        );
+      }),
+      h("div",{style:{...row, gap:12, marginTop:8, fontSize:10.5, color:C.sub}},
+        h("span",{style:{...row, gap:4}}, h("i",{style:{width:9,height:9,background:C.leafSoft,border:`1.5px solid ${C.leaf}`,borderRadius:3,display:"inline-block"}}), "여유"),
+        h("span",{style:{...row, gap:4}}, h("i",{style:{width:9,height:9,background:C.amberSoft,border:`1.5px solid ${C.amber}`,borderRadius:3,display:"inline-block"}}), "혼잡"),
+        h("span",{style:{...row, gap:4}}, h("i",{style:{width:9,height:9,background:C.usedSoft,border:`1.5px solid ${C.used}`,borderRadius:3,display:"inline-block"}}), "만석 임박")
+      )
+    )
+  );
+}
+
+/* ---------- 층 구조도 ---------- */
+function FloorPlanView(){
+  const { building, layout } = ctx();
+  const M = S.isMobile;
+  return h("div",{},
+    h("div",{style:{...between, marginBottom:12}},
+      h("h2",{style:{fontSize:M?16:19, fontWeight:800, color:C.ink, margin:0}}, `${building.name} ${S.path.f} · 층 구조도`),
+      !M && h("span",{style:{fontSize:12, color:C.sub}}, "열람실을 클릭하면 좌석배치도로 이동")
+    ),
+    h("div",{style:{background:C.card, border:`1px solid ${C.line}`, borderRadius:16, position:"relative", width:"100%"}},
+      h("div",{style:{position:"relative", width:"100%", paddingTop:M?"88%":"56%"}},
+        layout.fixtures.map(fx=>h("div",{style:{...center,
+          position:"absolute", left:`${fx.rect.x}%`, top:`${fx.rect.y}%`, width:`${fx.rect.w}%`, height:`${fx.rect.h}%`,
+          background:C.usedSoft, border:`1px dashed ${C.used}`, borderRadius:10, color:C.sub, fontSize:11}}, fx.label)),
+        layout.zones.map(z=>{
+          const s = zoneStat(S.path.b, S.path.f, z), p = s.free/s.total;
+          return h("button",{onClick:()=>go({b:S.path.b,f:S.path.f,z:z.id}), class:"card-hover",
+            style:{...col, alignItems:"center", justifyContent:"center", gap:2, padding:4,
+              position:"absolute", left:`${z.rect.x}%`, top:`${z.rect.y}%`, width:`${z.rect.w}%`, height:`${z.rect.h}%`,
+              background:p>0.4?C.leafSoft:p>0.15?C.amberSoft:C.usedSoft,
+              border:`1.5px solid ${p>0.4?C.leaf:p>0.15?C.amber:C.used}`, borderRadius:14}},
+            h("span",{style:{fontWeight:800, fontSize:M?13:15, color:C.ink}}, z.label),
+            h("span",{style:{fontSize:M?10:11, color:C.sub}}, z.desc),
+            h("span",{style:{fontSize:M?11:12, fontWeight:800, color:C.green800}}, `${s.free} / ${s.total}석`)
+          );
+        })
+      )
+    )
+  );
+}
+
+/* ---------- 좌석배치도 ---------- */
+function seatColor(st, mine, sel){
+  if(mine) return { bg:C.amber, bd:C.amber, fg:"#fff" };
+  if(sel)  return { bg:C.green800, bd:C.green800, fg:"#fff" };
+  if(st==="free") return { bg:C.leafSoft, bd:C.leaf, fg:C.green800 };
+  return { bg:C.usedSoft, bd:C.line, fg:C.used };
+}
+function SeatMapView(){
+  const { zone, seats } = ctx();
+  const M = S.isMobile;
+  const legend = h("div",{style:{...row, gap:12, fontSize:11, color:C.sub}},
+    h("span",{style:{...row, gap:4}}, h("i",{style:{width:10,height:10,background:C.leafSoft,border:`1.5px solid ${C.leaf}`,borderRadius:3,display:"inline-block"}}), "이용 가능"),
+    h("span",{style:{...row, gap:4}}, h("i",{style:{width:10,height:10,background:C.usedSoft,border:`1.5px solid ${C.line}`,borderRadius:3,display:"inline-block"}}), "사용 중"),
+    h("span",{style:{...row, gap:4}}, h("i",{style:{width:10,height:10,background:C.amber,borderRadius:3,display:"inline-block"}}), "내 좌석")
+  );
+  const cols = colsFor(zone.total);
+  const cell = zone.total>130 ? (M?26:32) : (M?30:38);
+  const showTime = zone.total<=130;
+  const grid = h("div",{style:{display:"grid", gap:M?6:8, margin:"0 auto", width:"max-content", gridTemplateColumns:`repeat(${cols}, ${cell}px)`}},
+    seats.map(s=>{
+      const mine = isMine(s.no), sel = S.picked===s.no, cc = seatColor(s.status, mine, sel);
+      const clickable = s.status==="free" || mine;
+      return h("button",{onClick:()=>{ if(!clickable) return; S.picked = sel?null:s.no; if(M) S.sheetOpen=true; render(); },
+        title: s.status==="used" ? `사용 중 · 남은 시간 ${fmt(s.remain)}` : `${s.no}번 좌석`,
+        style:{...col, alignItems:"center", justifyContent:"center", gap:2, lineHeight:1,
+          background:cc.bg, border:`1.5px solid ${cc.bd}`, color:cc.fg, width:cell, height:cell, borderRadius:7,
+          fontWeight:800, fontSize:cell<30?9:(M?10:11), cursor:clickable?"pointer":"default"}},
+        s.no,
+        (showTime && s.status==="used" && !mine) && h("span",{style:{fontSize:M?7:8, fontWeight:600}}, fmt(s.remain)),
+        mine && h("span",{style:{fontSize:8}}, "MY")
+      );
+    })
+  );
+  return h("div",{},
+    h("div",{style:{display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8, marginBottom:8}},
+      h("h2",{style:{fontSize:M?16:19, fontWeight:800, color:C.ink, margin:0}},
+        `${zone.label} 좌석배치도 `, h("span",{style:{color:C.sub, fontWeight:600, fontSize:13}}, `· ${zone.desc}`)),
+      legend
+    ),
+    h("div",{style:{background:C.card, border:`1px solid ${C.line}`, borderRadius:16, padding:M?12:20, overflowX:"auto"}}, grid)
+  );
+}
+
+/* ---------- 사이드/시트 패널 ---------- */
+function Panel(compact){
+  const { building, zone, seats } = ctx();
+  const m = S.mySeat;
+  const pickedSeat = seats.find(s=>s.no===S.picked);
+  const myCard = h("div",{style:{background:m?C.amberSoft:C.card, border:`1px solid ${m?"#F0D9AE":C.line}`, borderRadius:16, padding:16}},
+    h("div",{style:{...row, gap:6, marginBottom:4}},
+      icon("CalendarCheck",14, m?"#8A5A14":C.sub),
+      h("span",{style:{fontSize:12, fontWeight:800, color:m?"#8A5A14":C.sub}}, "내 좌석")),
+    m
+      ? [ h("div",{style:{fontWeight:800, fontSize:15, color:C.ink}}, `${BUILDINGS.find(b=>b.id===m.b).name} ${m.f} ${m.zName} ${m.no}번`),
+          h("div",{style:{...row, gap:4, fontSize:12, color:C.sub, marginTop:2}}, icon("Clock",11,C.sub), `남은 시간 ${fmt(m.remain)}`),
+          h("div",{style:{...row, gap:8, marginTop:12}},
+            h("button",{onClick:()=>{ S.mySeat={...m, remain:Math.min(m.remain+120,360)}; render(); },
+              style:{...center, gap:4, flex:1, padding:"8px 0", borderRadius:12, border:`1px solid ${C.line}`, background:C.card, color:C.ink, fontSize:12, fontWeight:700}},
+              icon("RotateCcw",12,C.ink), "2시간 연장"),
+            h("button",{onClick:release, style:{flex:1, padding:"8px 0", borderRadius:12, background:C.red, color:"#fff", fontSize:12, fontWeight:700}}, "반납하기")
+          ) ]
+      : h("div",{style:{fontSize:12.5, color:C.sub}}, "예약된 좌석이 없습니다. 좌석배치도에서 초록색 좌석을 선택하세요.")
+  );
+  const pickCard = zone && h("div",{style:{background:C.card, border:`1px solid ${C.line}`, borderRadius:16, padding:16}},
+    h("div",{style:{...row, gap:6, marginBottom:8}}, icon("Armchair",14,C.green800),
+      h("span",{style:{fontSize:12, fontWeight:800, color:C.green800}}, "좌석 선택")),
+    pickedSeat
+      ? [ h("div",{style:{fontWeight:800, fontSize:15, color:C.ink}}, `${building.name} ${S.path.f} ${zone.label} ${pickedSeat.no}번`),
+          h("div",{style:{fontSize:12, color:C.sub, marginTop:2, marginBottom:12}}, "기본 이용 4시간 · 최대 2회 연장"),
+          h("button",{onClick:reserve, class:"card-hover", style:{width:"100%", padding:"10px 0", borderRadius:12, background:C.green800, color:"#fff", fontWeight:800, fontSize:14}}, "이 좌석 예약하기") ]
+      : h("div",{style:{fontSize:12.5, color:C.sub}}, "배치도에서 좌석을 누르면 이곳에서 바로 예약할 수 있어요. 페이지가 이동하지 않으니 여러 좌석을 빠르게 비교해 보세요.")
+  );
+  const infoCard = !compact && h("div",{style:{background:C.card, border:`1px solid ${C.line}`, borderRadius:16, padding:16}},
+    h("div",{style:{...row, gap:6, marginBottom:6}}, icon("Info",13,C.sub),
+      h("span",{style:{fontSize:12, fontWeight:800, color:C.sub}}, "이용 안내")),
+    h("ul",{style:{fontSize:12, color:C.sub, lineHeight:1.7, margin:0, paddingLeft:16}},
+      h("li",{}, "퇴실 시 반드시 반납 처리를 해주세요."),
+      h("li",{}, "미사용 30분 경과 시 자동 반납됩니다."),
+      h("li",{}, "연장은 종료 1시간 전부터 가능합니다.")
+    )
+  );
+  return h("div",{style:{...col, gap:12}}, myCard, pickCard, infoCard);
+}
+
+/* ---------- 최상위 ---------- */
+function App(){
+  syncMobile();
+  const { zone } = ctx();
+  const M = S.isMobile;
+  const main = !S.path.b ? HomeView() : !S.path.f ? BuildingView() : !S.path.z ? FloorPlanView() : SeatMapView();
+
+  const header = h("header",{style:{...between, background:C.green950, padding:M?"12px 16px":"12px 24px"}},
+    h("div",{style:{...row, gap:10}},
+      h("div",{style:{...center, background:C.leaf, width:30, height:30, borderRadius:9, color:C.green950, fontWeight:900, fontSize:15}}, "書"),
+      h("div",{},
+        h("div",{style:{color:"#fff", fontWeight:800, fontSize:15, letterSpacing:"-0.01em"}}, "성균관대학교 도서관"),
+        h("div",{style:{color:C.leaf, fontSize:10.5, fontWeight:700, letterSpacing:"0.08em"}}, "좌석예약 SEAT RESERVATION")
+      )
+    ),
+    h("div",{style:{...row, gap:12, color:"#CFE5DA", fontSize:12.5, fontWeight:600}},
+      !M && h("span",{style:{...row, gap:4}}, icon("User",13,"#CFE5DA"), "2024123456 김한빛"),
+      h("button",{class:"card-hover", style:{...row, gap:4, color:"#CFE5DA"}}, icon("LogOut",13,"#CFE5DA"), !M && h("span",{}, "로그아웃"))
+    )
+  );
+
+  const bar = h("div",{style:{...col, gap:8, background:C.card, borderBottom:`1px solid ${C.line}`, position:"sticky", top:0, zIndex:30, padding:M?"10px 16px":"10px 24px"}},
+    Crumb(), SiblingTabs());
+
+  const body = h("div",{style:{padding:M?"16px":"20px 24px", maxWidth:1120, margin:"0 auto"}},
+    M
+      ? h("div",{style:{...col, gap:16, paddingBottom:112}}, main, !zone && Panel(true))
+      : h("div",{style:{display:"grid", gap:20, gridTemplateColumns:"minmax(0,1fr) 300px"}},
+          h("div",{}, main),
+          h("aside",{style:{position:"sticky", top:88, alignSelf:"start"}}, Panel(false))
+        )
+  );
+
+  const sheet = (M && zone) && h("div",{style:{position:"fixed", left:0, right:0, bottom:0, zIndex:40,
+    background:C.card, borderTop:`1px solid ${C.line}`, borderRadius:"18px 18px 0 0", boxShadow:"0 -8px 30px rgba(20,40,32,.12)",
+    transform:(S.sheetOpen||S.picked!=null)?"translateY(0)":"translateY(calc(100% - 58px))", transition:"transform .25s ease"}},
+    h("button",{onClick:()=>{ S.sheetOpen=!S.sheetOpen; render(); }, style:{...col, alignItems:"center", width:"100%", padding:"8px 0 4px"}},
+      h("div",{style:{width:36, height:4, borderRadius:99, background:C.used}}),
+      h("div",{style:{fontSize:12, fontWeight:800, color:C.green800, marginTop:6}}, S.picked?`${zone.label} ${S.picked}번 선택됨`:"내 좌석 · 예약 패널")
+    ),
+    h("div",{style:{padding:"4px 16px 20px"}}, Panel(true))
+  );
+
+  const toast = S.toast && h("div",{style:{...row, gap:8, whiteSpace:"nowrap", position:"fixed", bottom:M?76:24, left:"50%", transform:"translateX(-50%)",
+    background:C.green950, color:"#fff", fontSize:13, fontWeight:700, zIndex:60, padding:"10px 16px", borderRadius:9999, boxShadow:"0 10px 30px rgba(11,53,42,.35)"}},
+    S.toast, h("button",{onClick:()=>{ S.toast=null; render(); }, style:{display:"flex"}}, icon("X",13,"#fff")));
+
+  return h("div",{style:{background:C.bg, minHeight:"100vh"}}, header, bar, body, sheet, toast);
+}
+
+/* 반응형: 폭 변화 시 다시 그림 */
+if(mq.addEventListener) mq.addEventListener("change", render);
+else if(mq.addListener) mq.addListener(render);
+
+render();
+</script>
+</body>
+</html>
